@@ -1,3 +1,4 @@
+@import "./finish.css";
 *{box-sizing:border-box}
 :root{color-scheme:dark;font-family:Inter,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;color:#f3f3f7;background:#101114;--bg:#101114;--side:#16171b;--panel:#1b1c21;--line:#2b2c33;--soft:#a2a4b0;--accent:#b3a0ff;--dim:#838692;--purple:#9477f8;--pad:clamp(24px,2.7vw,58px)}
 body,h1,h2,h3,h4,p{margin:0}body{font-size:1rem;line-height:1.6;overflow:hidden}button,input,textarea,select{font:inherit;color:inherit;min-width:0}

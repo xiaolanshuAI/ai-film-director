@@ -1,3 +1,4 @@
+import {handoff} from "./continuity.mjs"
 export const id=()=>crypto.randomUUID(), num=n=>String(n).padStart(2,"0")
 export function clock(n){const cs=Math.round(n*100);return num(Math.floor(cs/6000))+":"+num(Math.floor(cs/100)%60)+(cs%100?"."+num(cs%100).replace(/0$/,""):"")}
 export const states=["待处理","制作中","已完成"], media=["待准备","已收集","已确认"], models=["Seedance","即梦","本地 LTX","本地 MiniMax H3"]
@@ -49,7 +50,7 @@ export function revise(old,raw,c,assets,prev){
  const next={...old,...base,raw}
  for(const key of old.manual||[]) next[key]=old[key]
  if((old.name===title(old.raw)||!old.name)&&raw!==old.raw)next.name=title(raw)
- if(raw!==old.raw||Object.keys(base).some(k=>next[k]!==old[k])||c.name!==c.beforeName){delete next.director;next.review=true;next.state=0}
+ if(raw!==old.raw||Object.keys(base).some(k=>next[k]!==old[k])||c.name!==c.beforeName){delete next.director;if(next.chain)next.chain={...next.chain,approved:false};next.review=true;next.state=0}
  return next
 }
 export function records(p,s){const names=persons(s.who);return p.assets.filter(a=>a.kind==="角色"?names.includes(a.name):a.kind==="环境"?(s.place===a.name||p.eps.some(e=>e.scenes.some(c=>c.name===a.name&&c.shots.some(x=>x.id===s.id)))||s.place.includes(a.name)):s.raw.includes(a.name)||s.action.includes(a.name))}
@@ -109,7 +110,7 @@ export function parse(input,p){
 const join=(a,d="，")=>a.filter(Boolean).join(d)
 export function prompt(p,s,model=p.model){
  const locks=records(p,s).filter(a=>a.info).map(a=>a.name+"（"+a.info+"）")
- const extra=join([p.style,p.ratio,s.director?.note,s.note,p.defaults[model]],"。")
+ const extra=join([handoff(p,s).text,p.style,p.ratio,s.director?.note,s.note,p.defaults[model]],"。")
  const location=p.eps.flatMap(e=>e.scenes).find(c=>c.shots.some(x=>x.id===s.id))?.name||""
  const place=location&&!location.startsWith("场景 ")&&location!=="未命名场次"&&!location.includes(s.place)&&!s.place.includes(location)?location+"，"+s.place:s.place||location
  const view=join([s.size,s.move,s.style].filter(x=>x&&!s.action.includes(x)))

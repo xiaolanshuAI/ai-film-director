@@ -1,4 +1,7 @@
 "use client"
+import {Continuity} from "./Continuity"
+import {Review} from "./Review"
+import {handoff} from "./continuity.mjs"
 import {Analysis,Render} from "./ai"
 import {MonitorPlay} from "lucide-react"
 import {useState as useS,useRef,useEffect,useMemo} from "react"
@@ -6,7 +9,7 @@ import {Aperture,PanelLeft,Film,Clapperboard,Video,CloudCheck,FileUp,Grid2X2,Foc
 import {all,analyze,blankScene,blankEp,clock,collect,create,demo,fields,id,makeShot,media,models,num,parse,prompt,records,revise,script,states} from "./engine.mjs"
 import {detect,readFile,upload} from "./media.mjs"
 
-const pages=["分镜工作台","剧本拆解","一致性资料库","视频逆向","制作进度","视频生成"], icons=[Clapperboard,FileText,BookImage,ScanSearch,ListChecks,MonitorPlay]
+const pages=["分镜工作台","剧本拆解","一致性资料库","视频逆向","制作进度","视频生成","版本审片"], icons=[Clapperboard,FileText,BookImage,ScanSearch,ListChecks,MonitorPlay,Video]
 function download(name,data){
  const url=URL.createObjectURL(new Blob([data],{type:"text/plain;charset=utf-8"})),a=document.createElement("a")
  a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)
@@ -28,7 +31,7 @@ function Modal({name,close,children,wide}){
 }
 function ShotEditor({init,p,c,save,close,toast,copy,templates,isNew,del}){
  const [s,S]=useS(init),[model,M]=useS(p.model)
- const change=(k,v)=>S({...s,[k]:v,manual:[...new Set([...s.manual,k])]})
+ const change=(k,v)=>S({...s,chain:s.chain?{...s.chain,approved:false}:undefined,[k]:v,manual:[...new Set([...s.manual,k])]})
  const original=analyze(s.raw,c.name,p.assets)
 
  function reparse(raw){
@@ -46,6 +49,7 @@ function ShotEditor({init,p,c,save,close,toast,copy,templates,isNew,del}){
  </div><div className="stack">
  <div className="line"><h3>镜头要素</h3><button className="text" onClick={()=>S({...s,...original,manual:[],director:undefined})}><RotateCcw/>重新提取</button></div>
  <div className="fieldgrid">{Object.entries(fields).map(([k,v])=><Field key={k} className={k==="action"?"span":""} area={k==="action"} rows={2} label={v+(s.manual.includes(k)?" · 手动":"")} value={s[k]} change={t=>change(k,t)} placeholder="待确认"/>)}</div>
+ <Continuity p={p} s={s} set={S}/>
  <Field label="导演补充 · 改稿后保留" value={s.note} change={note=>S({...s,note})} placeholder="补充构图、起落帧或声音要求"/>
  <div className="line"><h3>镜头提示词</h3><Select items={models} val={model} set={M} numeric/></div>
  <div className="prompt">{s.raw||s.action?prompt(p,s,model):"填写剧本原文或动作后生成提示词"}<button disabled={!s.raw&&!s.action} className="text" onClick={()=>copy(prompt(p,s,model),model)}><Copy/>复制提示词</button></div>
@@ -83,6 +87,20 @@ function Reverse({analyze,templates,add,remove,toast,apply}){
  <div className="heading"><h2>镜头模板库 · {templates.length}</h2></div>{!templates.length?<Empty text="尚未保存模板"/>:<div className="grid">{templates.map(t=><section className="panel stack" key={t.id}>{t.img&&<img src={t.img}/>}<h3>{t.name}</h3><p>{[t.size,t.move,t.style,t.sec+"s",t.note].filter(Boolean).join(" · ")}</p><div className="line"><button onClick={()=>apply(t)}>在当前场次新建镜头</button><Btn icon={Trash2} label="移除模板" click={()=>remove(t)}/></div></section>)}</div>}</>
 }
 
+function Screening({p,patch,focus}){
+ const shots=all(p),[sel,choose]=useS(focus||shots[0]?.id)
+ const s=shots.find(x=>x.id===sel)||shots[0]
+ if(!s)return <Empty text="请先新建镜头"/>
+ return <div className="stack"><div className="heading"><h1>版本审片</h1></div>
+ <label className="field">当前镜头<select value={s.id} onChange={e=>choose(e.target.value)}>{shots.map((x,i)=><option value={x.id} key={x.id}>{num(i+1)} · {x.name}</option>)}</select></label>
+ <p>{s.action} · {s.move} · {s.sec}s</p>
+ <Review key={s.id} brief={prompt(p,s)} records={s.takes||[]} save={item=>{
+ const next=structuredClone(p),shot=all(next).find(x=>x.id===s.id)
+ shot.takes=[item,...(shot.takes||[])]
+ if(item.decision==="返修"){shot.review=true;shot.state=1}
+ patch(next)
+ }}/></div>
+}
 export default function Studio(){
  const [focus,FocusShot]=useS(null),[db,D]=useS(null),[sync,Y]=useS("加载中"),[hist,H]=useS([]),[pi,PI]=useS(0),[ei,EI]=useS(0),[ci,CI]=useS(0),[page,G]=useS(0),[modal,M]=useS(null),[closed,T]=useS({}),[importing,I]=useS(false),[hide,J]=useS(false),[mobile,A]=useS(false),[filter,F]=useS(-1),[query,Q]=useS(""),[search,W]=useS(false),[rows,R]=useS(false),[msg,U]=useS(""),[kind,K]=useS("全部"),[todo,O]=useS("")
  const current=useRef();current.current=db;const rev=useRef(""),queue=useRef(null),writing=useRef(false),conflict=useRef(false),timer=useRef(),dirty=useRef(false),pending=useRef(false)
@@ -165,7 +183,7 @@ export default function Studio(){
  patch(next);K("全部");toast("已更新 "+count+" 个关联镜头的提示词")
  }
  const opt=modal?.type,m=modal,x=m?.s,a=m?.a
- const nav=[0,1,2,3,5,4]
+ const nav=[0,1,2,3,5,6,4]
  const shotIndex=s=>shots.findIndex(x=>x.id===s.id)
  return <div className={"shell "+(hide?"collapse ":"")+(mobile?"mobile":"")}>
  {mobile&&<div className="shade" onClick={()=>A(false)}/>}
@@ -197,7 +215,7 @@ export default function Studio(){
  {!filtered.length?<Empty text={shots.length?"没有符合条件的镜头":"此场次暂无镜头"}>{shots.length?<button onClick={()=>{F(-1);Q("")}}>清除筛选</button>:<button onClick={newShot}><Plus/>新建镜头</button>}</Empty>:
  <div className={rows?"rows":"grid"}>{filtered.map(s=><article className="card" key={s.id} tabIndex={0} role="button" aria-label={"编辑镜头 "+s.name} onClick={()=>edit(s)} onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==="Enter")edit(s)}}>
  <div className="still">{s.img?<img src={s.img} alt={s.name}/>:<div className="noimg"><ImagePlus/>添加参考图</div>}<span className="code">S{num(shotIndex(s)+1)}</span><span className="duration">{clock(s.sec)}</span></div>
- <div className="cardtext"><div className="line"><h3 className="ell">{s.name}</h3><button className="plain" title="更新制作状态" onClick={e=>{e.stopPropagation();M({type:"state",s})}}>{s.review?<span className="review">待复核</span>:<Status n={s.state}/>}</button></div>
+ <div className="cardtext"><div className="line"><h3 className="ell">{s.name}</h3><button className="plain" title="更新制作状态" onClick={e=>{e.stopPropagation();M({type:"state",s})}}>{(s.review||handoff(p,s).warnings.length>0)?<span className="review">待复核</span>:<Status n={s.state}/>}</button></div>
  <div className="details"><span className="ell">{s.size||"景别待定"}</span><b/><span className="ell">{s.move||"运镜待定"}</span>
  <div className="grow"/><Btn icon={Copy} label="复制提示词" click={e=>{e.stopPropagation();copy(prompt(p,s))}}/><Btn icon={Ellipsis} label="更多镜头操作" click={e=>{e.stopPropagation();M({type:"more",s})}}/></div>
  </div></article>)}</div>}
@@ -211,6 +229,7 @@ export default function Studio(){
  <div className="still">{a.img?<img src={a.img}/>:<div className="noimg"><ImagePlus/>添加设定图</div>}<span className="code">{a.kind}　v{a.version}</span></div><div className="cardtext"><div className="line"><h3>{a.name}</h3><span className="muted">{media[a.media]}</span></div><p>{a.info||"待补充统一设定"}</p><p>关联 {total.filter(s=>records(p,s).some(v=>v.id===a.id)).length} 个镜头</p></div></article>)}</div>
  {!p.assets.filter(a=>a.kind===kind||kind==="全部").length&&<Empty text="暂无此类资料"/>}</>}
  {page===3&&<Reverse analyze={videos=>M({type:"ai",videos})} templates={db.templates} toast={toast} add={t=>{commit({...current.current,templates:[...t,...current.current.templates]});toast("已保存到跨项目模板库")}} remove={t=>ask("移除此模板？",()=>commit({...db,templates:db.templates.filter(b=>b.id!==t.id)}))} apply={t=>{go(0);edit({...makeShot("",c),name:t.name,style:t.style,size:t.size,move:t.move,note:t.note,sec:t.sec,manual:["style","size","move","sec","name"]},true)}}/>}
+ {page===6&&<Screening key={p.id} p={p} patch={patch} focus={focus}/>}
  {page===5&&<Render key={p.id} p={p} c={c} focus={focus} toast={toast}/>}
  {page===4&&<><div className="heading"><h1>制作进度</h1><span className="muted">{p.name}{p.demo?" · 演示项目":""}</span></div>
  <div className="columns"><section className="panel stack"><div className="line"><h2>项目完成度</h2><strong>{pct}%</strong></div><progress value={pct} max={100}/><p>共 {total.length} 个镜头　已完成 {done}　制作中 {total.filter(s=>s.state===1).length}　待处理 {total.filter(s=>!s.state).length}</p>
@@ -231,7 +250,7 @@ export default function Studio(){
  {opt==="state"&&<Modal name="制作状态" close={close}><div className="body stack">{states.map((v,i)=><button className="flat" key={v} onClick={()=>saveShot({...x,state:i,review:false},false)}><Status n={i}/><span className="grow"/>{i===x.state&&<Check/>}</button>)}</div></Modal>}
  {opt==="more"&&<Modal name={x.name} close={close}><div className="body stack">
  <button className="flat" onClick={()=>{if(rev.current==="empty")commit(db,false);FocusShot(x.id);go(5)}}><MonitorPlay/>生成此镜视频</button><button className="flat" onClick={()=>edit(x)}><PenLine/>编辑镜头及提示词</button>
- <button className="flat" onClick={()=>saveShot({...x,id:id(),state:0,name:x.name+" · 副本"},true)}><Copy/>复制镜头</button>
+ <button className="flat" onClick={()=>saveShot({...x,id:id(),takes:[],chain:x.chain?{...x.chain,approved:false}:undefined,state:0,name:x.name+" · 副本"},true)}><Copy/>复制镜头</button>
  <button className="flat" onClick={()=>{const {name,img,move,style,size,sec,note}=x;commit({...db,templates:[{id:id(),name:p.name+" · "+name,img,move,style,size,sec,note},...db.templates]});toast("已保存至视频逆向的模板库")}}><BookMarked/>存为跨项目模板</button>
  {[-1,1].map(v=><button key={v} className="flat" disabled={!shots[shotIndex(x)+v]} onClick={()=>update((o,e,b)=>{const i=shotIndex(x);b.shots.splice(i+v,0,...b.shots.splice(i,1))})}><ArrowUpDown/>{v===-1?"前移一镜":"后移一镜"}</button>)}
  <button className="flat danger" onClick={()=>delShot(x)}><Trash2/>删除镜头</button></div></Modal>}
