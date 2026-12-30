@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1798561112214,
+      "tag": "0000_perpetual_pandemic",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798562164850,
+      "tag": "0001_dashing_piledriver",
+      "breakpoints": true
+    }
+  ]
+}
