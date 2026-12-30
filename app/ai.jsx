@@ -3,6 +3,7 @@ import {useEffect,useState as state} from "react"
 import {Sparkles,RefreshCw,Trash2,Copy,Check,Clapperboard,MonitorPlay,Download,Plug,Play} from "lucide-react"
 import {scriptBrief,labels,applyDraft} from "./director.mjs"
 import {id,clock,prompt,collect,all,num} from "./engine.mjs"
+import {handoff} from "./continuity.mjs"
 import {upload} from "./media.mjs"
 async function send(body,path="direct",token){
  const local=path==="local"
@@ -74,11 +75,16 @@ export function Render({p,c,toast,focus}){
  const run=async fn=>{B(true);E("");try{await fn()}catch(e){E(e.message)}finally{B(false)}}
  useEffect(()=>{run(list);try{L(JSON.parse(localStorage.getItem(localKey)||"[]"))}catch{}},[])
  useEffect(()=>{Y(false);E("");I(id());if(s){let seconds=jim?s.sec>7?10:5:Math.max(4,Math.min(15,Math.round(s.sec)));D(seconds);U(prompt(p,{...s,sec:local?s.sec:seconds,ratio:undefined},["seed","jimeng","ltx","h3"].indexOf(provider)).replace(p.ratio||"~~~",local?p.ratio:ratio))}},[provider,selected])
- const enough=local?files&&node&&token:jim?auth.jimeng||ak&&sk:auth.seed||key&&model
+ const [report,showReport]=state(null)
+ const chainWarnings=s?handoff(p,s).warnings:[]
+ const binding=JSON.stringify([file,node,provider,selected,token])
+ useEffect(()=>{showReport(null);Y(false)},[binding])
+ const checked=report?.binding===binding?report:null
+ const enough=local?files&&node&&token&&checked?.ready:jim?auth.jimeng||ak&&sk:auth.seed||key&&model
  async function submit(){
  Y(false)
  if(local){
- const v=await send({op:"send",text,node,file,id:requestId},"local",token)
+ const v=await send({op:"send",text,node,file,revision:checked.revision,id:requestId},"local",token)
  remember([{ticket:v.ticket,name:s.name,provider,state:"已入队",stamp:Date.now()},...localRows].slice(0,100))
  }else{
  try{await send({op:"send",params:{provider,text,ratio,sec:+sec,model:jim?"即梦 3.0":model,name:s.name},project:p.id,shot:s.id,id:requestId,confirm:ok,key,ak,sk},"render")}finally{await list()}
@@ -96,14 +102,17 @@ export function Render({p,c,toast,focus}){
  <Choices title="生成路径" val={provider} set={v=>{P(v);N("");W("")}} vals={choices}/>
  {shots.length>0?<><Choices title="当前项目镜头" val={s.id} set={S} vals={Object.fromEntries(p.eps.flatMap((e,i)=>e.scenes.flatMap((c,j)=>c.shots.map((s,k)=>[s.id,num(i+1)+" / "+c.name+" / S"+num(k+1)+" · "+s.name]))))}/>
  <label className="field">本次文生视频提示词<textarea rows={6} value={text} onChange={e=>U(e.target.value)}/></label>
+ {chainWarnings.map(w=><span className="warn" key={w}>{w} · 请回镜头页核对</span>)}
  {s.review&&<span className="warn">镜头有改动，请复核提示词后再提交。</span>}</>:<p>此项目没有镜头，请先导入剧本。</p>}
  {local?<><h3>连接本机 ComfyUI</h3><p>将连接程序与可信的 API 工作流 JSON 放在同一文件夹。启动 ComfyUI 后，在该目录用 Python 3 运行下方命令。仅在同一电脑的浏览器访问此页。</p>
- <a className="btn" href="/director_bridge.py" download><Download/>下载本机连接程序</a><div className="prompt">python director_bridge.py --port 8188</div><p>macOS 可将 python 换成 python3。默认端口为 8188。配对码仅在本机窗口显示，关闭程序即断开。</p>
+ <a className="btn" href="/director_bridge.py" download><Download/>下载本机连接程序</a><div className="prompt">python director_bridge.py --port 8194</div><p>macOS 可将 python 换成 python3。示例使用 ROG 的 8194，请按本机实际端口填写，默认 8188。配对码仅在本机窗口显示，关闭程序即断开。</p>
  <Input title="本机配对码" pass val={token} set={v=>{T(v);F(null);N("");W("")}}/>
  <button disabled={busy||!token} onClick={()=>run(async()=>{F(null);W("");N("");const r=await send({op:"connect"},"local",token);F(r.files)})}><Plug/>检测本机与工作流</button>
  {files&&<><p>已连接 · 找到 {Object.keys(files).length} 个含文字输入的 API 工作流</p>
  <Choices title="工作流文件" vals={{"":"选择本机 JSON",...Object.fromEntries(Object.keys(files).map(k=>[k,k]))}} val={file} set={v=>{W(v);N("")}}/>
  {file&&<Choices title="正向提示词节点" vals={{"":"请选择正向文本字段",...files[file]}} val={node} set={N}/>}</>}
+ {node&&<button disabled={busy} onClick={()=>run(async()=>{showReport(null);Y(false);const r=await send({op:"preflight",file,node},"local",token);showReport({...r,binding})})}>运行预检 · 不提交渲染</button>}
+ {checked&&<div className="prompt" role="status"><b>{checked.ready?"预检通过":"预检未通过"}</b> · {checked.nodes} 个节点<br/>{checked.device} · 空闲 {checked.freeGiB??"未知"} GiB · 运行 {checked.running} / 等待 {checked.pending}<br/>权重清单 · {checked.models.join("、")||"未识别，请人工核对"}{[...checked.errors,...checked.warnings].map((w,i)=><div className="warn" key={i}>{w}</div>)}<p>仅核对节点定义和选项，不加载权重，无法保证显存足够或视频可用。</p></div>}
  <p>仅替换指定节点文本。时长、帧数、尺寸、采样器和模型按本机工作流执行。请核对模型并仅使用本地节点。视频保存在 ComfyUI 输出目录。</p></>:
  <>{!jim&&<Input title="Seedance 模型或接入点 ID" val={model} set={M}/>}
  <div className="row"><Choices title="画幅" val={ratio} vals={Object.fromEntries(["16:9","9:16","1:1","4:3","3:4","21:9"].map(v=>[v,v]))} set={v=>{R(v);U(text.replace(ratio,v))}}/>
@@ -111,7 +120,7 @@ export function Render({p,c,toast,focus}){
  {auth[provider]?<p>服务端凭据已配置，实际权限以平台返回为准。</p>:jim?<><Input title="火山视觉服务 Access Key" pass val={ak} set={A}/><Input title="Secret Key" pass val={sk} set={SK}/></>:<Input title="方舟 API Key" pass val={key} set={K}/>}
  <p>720p 文生视频。只提交本镜提示词与参数。临时凭据经本机服务端调用指定接口，不存入项目。查询需使用同一账号。</p></>}
  <label className="warn"><input type="checkbox" checked={ok} onChange={e=>{e.stopPropagation();Y(e.target.checked)}}/> {local?"已确认工作流与节点，允许本机执行一镜":"授权本次单镜调用，平台可能收费"}</label>
- <button disabled={busy||!ok||!enough||!s||!text.trim()} className="primary" onClick={()=>run(submit)}><Play/>{busy?"处理中…":"提交当前镜头"}</button>
+ <button disabled={busy||chainWarnings.length>0||!ok||!enough||!s||!text.trim()} className="primary" onClick={()=>run(submit)}><Play/>{busy?"处理中…":"提交当前镜头"}</button>
  </section><section className="panel stack"><h3>{local?"本机任务 · 此浏览器":"云端任务 · 当前项目"}</h3>
  <p>按平台切换查看记录，使用「查询」读取最新状态。云端视频链接可能过期，请及时保存。</p>
  {(local?localRows:rows).filter(a=>(a.provider||a.params?.provider)===provider).map(a=><div className="job stack" key={a.id||a.ticket}>

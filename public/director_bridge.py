@@ -27,15 +27,69 @@ def workflows():
             if choices:files[f.name]=(g,choices)
         except (ValueError,KeyError,TypeError,AttributeError):continue
     return files
+def inspect_graph(graph):
+    import hashlib
+    catalog=call("/object_info")
+    stats=call("/system_stats")
+    queue=call("/queue")
+    errors,warnings,models=[],[],[]
+    outputs=0
+    for nid,n in graph.items():
+        kind=n["class_type"]
+        spec=catalog.get(kind)
+        title=str(nid)+" · "+kind
+        if not spec:
+            errors.append(title+" 未安装")
+            continue
+        if spec.get("api_node"):errors.append(title+" 是外部 API 节点")
+        outputs+=bool(spec.get("output_node"))
+        fields=spec.get("input",{})
+        inputs=n["inputs"]
+        for name in fields.get("required",{}):
+            if name not in inputs:errors.append(title+" 缺少 "+name)
+        for name,val in inputs.items():
+            arg=fields.get("required",{}).get(name) or fields.get("optional",{}).get(name)
+            label=title+" / "+name
+            if isinstance(val,list) and len(val)==2 and isinstance(val[1],int) and isinstance(val[0],(int,str)):
+                src=graph.get(str(val[0]))
+                if not src:errors.append(label+" 连接的节点不存在")
+                else:
+                    ports=catalog.get(src["class_type"],{}).get("output")
+                    if val[1]<0 or (ports is not None and val[1]>=len(ports)):errors.append(label+" 输出序号无效")
+                continue
+            if not arg or not isinstance(arg,list):continue
+            typ=arg[0]
+            opts=arg[1] if len(arg)>1 and isinstance(arg[1],dict) else {}
+            items=typ if isinstance(typ,list) else opts.get("options") if typ=="COMBO" else None
+            weight=isinstance(val,str) and val.lower().endswith((".safetensors",".bin",".gguf",".ckpt",".pt",".pth"))
+            if weight:models.append(val.replace(chr(92),"/").split("/")[-1])
+            if isinstance(items,list) and val not in items:errors.append(label+(" 权重未列出" if weight else " 选项不可用"))
+            elif weight and not isinstance(items,list):warnings.append(label+" 需手动确认权重")
+            if typ in ("INT","FLOAT"):
+                if type(val) not in (int,float) or (typ=="INT" and type(val)!=int) or val<opts.get("min",float("-inf")) or val>opts.get("max",float("inf")):errors.append(label+" 数值类型或范围无效")
+    if not outputs:errors.append("未找到输出节点")
+    gpu=next(iter(stats.get("devices") or []),{})
+    free=round(gpu["vram_free"]/2**30,2) if isinstance(gpu.get("vram_free"),(float,int)) else None
+    running=len(queue.get("queue_running",[]))
+    pending=len(queue.get("queue_pending",[]))
+    if free is None or free<8:warnings.append("可用显存未知或低于 8 GiB，请核对分辨率和帧数")
+    if running+pending:warnings.append("队列非空，请先核对已有任务")
+    return dict(ready=not errors,errors=errors,warnings=warnings,device=gpu.get("name","未知"),freeGiB=free,running=running,pending=pending,nodes=len(graph),models=sorted(set(models)),revision=hashlib.sha256(json.dumps(graph,sort_keys=True).encode()).hexdigest())
+
 def handle(data):
     op=data.get("op")
     if op=="connect":
         call("/system_stats")
         return {"files":{k:v[1] for k,v in workflows().items()}}
-    if op=="send":
+    if op in ("preflight","send"):
         graph,nodes=workflows()[data["file"]]
-        if data["node"] not in nodes or not data["text"].strip() or len(data["text"])>16000:raise ValueError()
-        nid,key=data["node"].split(":",1)
+        if data["node"] not in nodes:raise ValueError()
+        result=inspect_graph(graph)
+        if op=="preflight":return result
+        if data.get("revision",result["revision"])!=result["revision"]:return {"error":"工作流已更改，需重新预检"}
+        if not result["ready"]:return {"error":"预检失败 · "+" / ".join(result["errors"][:5])}
+        if not data["text"].strip() or len(data["text"])>16000:raise ValueError()
+        nid,key=data["node"].rsplit(":",1)
         graph[nid]["inputs"][key]=data["text"]
         req=data["id"]
         with LOCK:
